@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from pathlib import Path
 
-from PIL import Image, ImageSequence
+from PIL import Image, ImageSequence, PngImagePlugin
 
 
 SUPPORTED_EXTENSIONS = {
@@ -257,6 +257,8 @@ def collect_frame_save_options(
     for frame in ImageSequence.Iterator(
         image
     ):
+        # seek だけでは WebP のフレーム時間が入らないため、読み込んでから参照する。
+        frame.load()
         durations.append(
             frame.info.get(
                 "duration"
@@ -268,6 +270,12 @@ def collect_frame_save_options(
         for value in durations
     ):
         options["duration"] = durations
+
+    if image.format == "PNG":
+        # 取り出したフレームは合成済みの全面画像なので、元の差分用の
+        # blend / disposal を引き継がず、そのまま置き換えて保存する。
+        options["blend"] = PngImagePlugin.Blend.OP_SOURCE
+        options["disposal"] = PngImagePlugin.Disposal.OP_NONE
 
     loop = image.info.get(
         "loop"

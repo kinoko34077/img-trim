@@ -125,3 +125,37 @@ class TrimMultiFrameTests(unittest.TestCase):
         trim_image_to_path(source, output, TrimMargins(1, 1, 1, 1))
         with Image.open(output) as result:
             self.assertEqual(getattr(result, "n_frames", 1), 1)
+
+    def test_animated_webp_keeps_unequal_frame_durations(self):
+        frames = self._frames()
+        source = self.dir / "d.webp"
+        frames[0].save(
+            source, save_all=True, append_images=frames[1:],
+            duration=[100, 250, 400], lossless=True,
+        )
+        output = self.dir / "out.webp"
+        trim_image_to_path(source, output, TrimMargins(1, 1, 1, 1))
+        with Image.open(output) as result:
+            seen = []
+            for index in range(result.n_frames):
+                result.seek(index)
+                result.load()
+                seen.append(result.info["duration"])
+        self.assertEqual(seen, [100, 250, 400])
+
+    def test_translucent_apng_is_not_composited_twice(self):
+        base = Image.new("RGBA", (20, 10), (255, 0, 0, 255))
+        half = Image.new("RGBA", (20, 10), (0, 0, 255, 128))
+        source = self.dir / "t.png"
+        base.save(
+            source, save_all=True, append_images=[half, half],
+            duration=100, blend=1, disposal=0,
+        )
+        with Image.open(source) as original:
+            original.seek(1)
+            expected = original.convert("RGBA").crop((1, 1, 19, 9))
+        output = self.dir / "out.png"
+        trim_image_to_path(source, output, TrimMargins(1, 1, 1, 1))
+        with Image.open(output) as result:
+            result.seek(1)
+            self.assertEqual(result.convert("RGBA").tobytes(), expected.tobytes())
