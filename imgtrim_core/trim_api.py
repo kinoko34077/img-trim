@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageSequence, PngImagePlugin
 
 
 SUPPORTED_EXTENSIONS = {
@@ -237,6 +237,56 @@ def save_trimmed_image(
     return output_path
 
 
+def collect_frame_save_options(
+    image
+):
+    """複数フレーム画像（APNG・アニメーションWebP・複数ページTIFF）を
+    全フレームのまま保存するための引数を返す。単一フレームなら空。"""
+    if getattr(
+        image,
+        "n_frames",
+        1
+    ) <= 1:
+        return {}
+
+    options = {
+        "save_all": True,
+    }
+    durations = []
+
+    for frame in ImageSequence.Iterator(
+        image
+    ):
+        # seek だけでは WebP のフレーム時間が入らないため、読み込んでから参照する。
+        frame.load()
+        durations.append(
+            frame.info.get(
+                "duration"
+            )
+        )
+
+    if all(
+        value is not None
+        for value in durations
+    ):
+        options["duration"] = durations
+
+    if image.format == "PNG":
+        # 取り出したフレームは合成済みの全面画像なので、元の差分用の
+        # blend / disposal を引き継がず、そのまま置き換えて保存する。
+        options["blend"] = PngImagePlugin.Blend.OP_SOURCE
+        options["disposal"] = PngImagePlugin.Disposal.OP_NONE
+
+    loop = image.info.get(
+        "loop"
+    )
+
+    if loop is not None:
+        options["loop"] = loop
+
+    return options
+
+
 def trim_image_to_path(
     input_path,
     output_path,
@@ -246,15 +296,40 @@ def trim_image_to_path(
         metadata = collect_preserved_metadata(
             img
         )
-        cropped = trim_image(
-            img,
-            margins
+        frame_options = collect_frame_save_options(
+            img
         )
 
+        if not frame_options:
+            cropped = trim_image(
+                img,
+                margins
+            )
+
+            return save_trimmed_image(
+                cropped,
+                output_path,
+                metadata
+            )
+
+        frames = [
+            trim_image(
+                frame.copy(),
+                margins
+            )
+            for frame in ImageSequence.Iterator(
+                img
+            )
+        ]
+
         return save_trimmed_image(
-            cropped,
+            frames[0],
             output_path,
-            metadata
+            {
+                **metadata,
+                **frame_options,
+                "append_images": frames[1:],
+            }
         )
 
 
