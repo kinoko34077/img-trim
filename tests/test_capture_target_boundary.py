@@ -12,13 +12,15 @@ def load_worker():
     tree = ast.parse(source.read_text(encoding="utf-8-sig"))
     methods = [
         node for node in ast.walk(tree)
-        if isinstance(node, ast.FunctionDef) and node.name == "capture_worker"
+        if isinstance(node, ast.FunctionDef) and node.name in {"capture_worker", "toggle_pause"}
     ]
-    assert len(methods) == 1
+    assert len(methods) == 2
     fake_mss = MagicMock()
     fake_mss.MSS.return_value.__enter__.return_value = object()
     namespace = {
         "mss": fake_mss,
+        "Path": Path,
+        "messagebox": Mock(),
         "time": SimpleNamespace(sleep=Mock()),
         "build_sequence_output_path": Mock(return_value=Path("synthetic.png")),
         "save_region_png": Mock(),
@@ -94,7 +96,7 @@ class CaptureBoundaryTests(unittest.TestCase):
         self.app.finish_capture.assert_called_once()
 
     def test_stop_during_activation_refuses_key(self):
-        self.app.is_target_active.side_effect = [True, False]
+        self.app.is_target_active.side_effect = [True, False, True, True]
         def activate(_hwnd):
             self.app.stop_event.set()
             return True
@@ -102,9 +104,11 @@ class CaptureBoundaryTests(unittest.TestCase):
         self.run_worker()
         self.ns["send_page_key"].assert_not_called()
         self.assertEqual(self.app.capture_config["current_page"], 1)
+        self.app.finish_with_error.assert_not_called()
+        self.app.finish_capture.assert_called_once()
 
     def test_pause_during_activation_refuses_key(self):
-        self.app.is_target_active.side_effect = [True, False]
+        self.app.is_target_active.side_effect = [True, False, True, True]
         self.app.wait_until_resumed.side_effect = [True, False]
         def activate(_hwnd):
             self.app.pause_event.set()
@@ -114,6 +118,85 @@ class CaptureBoundaryTests(unittest.TestCase):
         self.run_worker()
         self.ns["send_page_key"].assert_not_called()
         self.assertEqual(self.app.capture_config["current_page"], 1)
+        self.app.finish_with_error.assert_not_called()
+        self.app.finish_capture.assert_called_once()
+
+    def test_cancel_before_capture(self):
+        for reason in ("stop", "pause", "generation"):
+            with self.subTest(reason=reason):
+                self.setUp()
+                self.app.wait_until_resumed.side_effect = [True, False]
+                def build(*args, **kwargs):
+                    if reason == "stop":
+                        self.app.stop_event.set()
+                    elif reason == "pause":
+                        self.app.pause_event.set()
+                    else:
+                        self.app.pause_generation += 1
+                    return Path("synthetic.png")
+                self.ns["build_sequence_output_path"].side_effect = build
+                self.run_worker()
+                self.ns["save_region_png"].assert_not_called()
+                self.ns["send_page_key"].assert_not_called()
+                self.app.finish_with_error.assert_not_called()
+                self.app.finish_capture.assert_called_once()
+
+    def test_cancel_before_activation(self):
+        for reason in ("stop", "pause", "generation"):
+            with self.subTest(reason=reason):
+                self.setUp()
+                self.app.wait_until_resumed.side_effect = [True, False]
+                self.app.is_target_active.side_effect = [True, False, True, True]
+                def wait(*args):
+                    if reason == "stop":
+                        self.app.stop_event.set()
+                    elif reason == "pause":
+                        self.app.pause_event.set()
+                    else:
+                        self.app.pause_generation += 1
+                    return "ok"
+                self.app.wait_interruptible.side_effect = wait
+                self.run_worker()
+                self.app.activate_target.assert_not_called()
+                self.ns["send_page_key"].assert_not_called()
+                self.app.finish_with_error.assert_not_called()
+                self.app.finish_capture.assert_called_once()
+
+    def test_resume_requires_active_target(self):
+        for active, activation, expected in (([False, True], True, True),
+                                              ([False, True], False, False),
+                                              ([False, False], True, False)):
+            with self.subTest(active=active, activation=activation):
+                self.setUp()
+                app = self.app
+                app.running = app.paused = True
+                app.pause_event.set()
+                app.is_target_active.side_effect = active
+                app.activate_target.return_value = activation
+                for key, value in dict(current_page="2", end_page="4", region_x="0",
+                                       region_y="0", region_w="10", region_h="10",
+                                       relative_to_window=False, region_input_mode="corners",
+                                       capture_delay="0", page_delay="0", prefix="page_",
+                                       filename_digits="4", filename_start="1",
+                                       overwrite_existing=False, filename_suffix="_copy",
+                                       page_key="Right", output_dir="synthetic").items():
+                    setattr(app, key, SimpleNamespace(get=lambda v=value: v))
+                app.pause_button = Mock()
+                app.status = Mock()
+                app.save_settings = Mock()
+                before = dict(app.capture_config)
+                self.ns["toggle_pause"](app)
+                self.assertEqual(app.paused, not expected)
+                self.assertEqual(app.pause_event.is_set(), not expected)
+                self.assertEqual(app.pause_generation, int(expected))
+                if expected:
+                    self.assertEqual(app.capture_config["current_page"], 2)
+                    app.save_settings.assert_called_once()
+                    self.ns["messagebox"].showerror.assert_not_called()
+                else:
+                    self.assertEqual(app.capture_config, before)
+                    app.save_settings.assert_not_called()
+                    self.ns["messagebox"].showerror.assert_called_once()
 
     def test_final_page_does_not_send_key(self):
         self.app.capture_config["end_page"] = 1
