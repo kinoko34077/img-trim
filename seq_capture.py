@@ -4645,6 +4645,8 @@ class CaptureApp:
                     if not self.wait_until_resumed():
                         break
 
+                    generation = self.pause_generation
+
                     with self.state_lock:
                         cfg = dict(
                             self.capture_config
@@ -4730,10 +4732,6 @@ class CaptureApp:
                     if page > end_page:
                         break
 
-
-                    generation = (
-                        self.pause_generation
-                    )
 
 
                     # =========================================
