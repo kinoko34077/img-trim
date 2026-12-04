@@ -64,7 +64,7 @@ class CaptureBoundaryTests(unittest.TestCase):
         self.app.finish_with_error.assert_called_once()
 
     def test_activation_failure_refuses_key_and_page_increment(self):
-        self.app.is_target_active.side_effect = [True, False]
+        self.app.is_target_active.side_effect = [True, False, True, True]
         self.app.activate_target.return_value = False
         self.run_worker()
         self.ns["save_region_png"].assert_called_once()
