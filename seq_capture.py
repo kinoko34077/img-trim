@@ -4837,7 +4837,10 @@ class CaptureApp:
                     # =========================================
 
                     try:
-
+                        if self.stop_event.is_set():
+                            break
+                        if self.pause_event.is_set() or generation != self.pause_generation:
+                            continue
                         if not target_hwnd:
                             raise RuntimeError("対象ウィンドウを確認できないためページ送りを停止しました")
                         if not self.is_target_active(target_hwnd):
