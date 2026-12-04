@@ -4,7 +4,7 @@ from pathlib import Path
 import threading
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 
 def load_worker():
@@ -15,7 +15,7 @@ def load_worker():
         if isinstance(node, ast.FunctionDef) and node.name == "capture_worker"
     ]
     assert len(methods) == 1
-    fake_mss = Mock()
+    fake_mss = MagicMock()
     fake_mss.MSS.return_value.__enter__.return_value = object()
     namespace = {
         "mss": fake_mss,
