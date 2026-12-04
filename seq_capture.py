@@ -4516,6 +4516,20 @@ class CaptureApp:
                 return
 
 
+            # Keep the worker paused until the selected target is active.
+            if not self.is_target_active() and not self.activate_target():
+                messagebox.showerror(
+                    "対象ウィンドウ",
+                    "対象ウィンドウを前面にできませんでした"
+                )
+                return
+            if not self.is_target_active():
+                messagebox.showerror(
+                    "対象ウィンドウ",
+                    "対象ウィンドウを確認できませんでした"
+                )
+                return
+
             with self.state_lock:
                 self.capture_config.update(
                     cfg_update
@@ -4537,9 +4551,6 @@ class CaptureApp:
             )
 
             self.save_settings()
-
-            if not self.is_target_active():
-                self.activate_target()
 
 
     # ========================================================
@@ -4773,6 +4784,13 @@ class CaptureApp:
                     # 低圧縮PNG
                     # =========================================
 
+                    if self.stop_event.is_set():
+                        break
+                    if self.pause_event.is_set() or generation != self.pause_generation:
+                        continue
+                    if not target_hwnd or not self.is_target_active(target_hwnd):
+                        raise RuntimeError("対象ウィンドウを確認できないため撮影を停止しました")
+
                     save_region_png(
                         output_path,
                         abs_x,
@@ -4822,18 +4840,19 @@ class CaptureApp:
 
                     try:
 
-                        if (
-                            target_hwnd
-                            and not self.is_target_active(
-                                target_hwnd
-                            )
-                        ):
-                            self.activate_target(
-                                target_hwnd
-                            )
-                            time.sleep(
-                                0.05
-                            )
+                        if not target_hwnd:
+                            raise RuntimeError("対象ウィンドウを確認できないためページ送りを停止しました")
+                        if not self.is_target_active(target_hwnd):
+                            if not self.activate_target(target_hwnd):
+                                raise RuntimeError("対象ウィンドウの前面化に失敗したためページ送りを停止しました")
+                            time.sleep(0.05)
+
+                        if self.stop_event.is_set():
+                            break
+                        if self.pause_event.is_set() or generation != self.pause_generation:
+                            continue
+                        if not self.is_target_active(target_hwnd):
+                            raise RuntimeError("対象ウィンドウを確認できないためページ送りを停止しました")
 
                         send_page_key(
                             page_key
